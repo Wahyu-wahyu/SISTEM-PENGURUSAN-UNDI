@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Participant Tracker (HTML sahaja)</title>
+  <style>
+    :root { --bg:#f8fafc; --card:#ffffff; --text:#111827; --muted:#6b7280; --border:#e5e7eb; }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif;background:var(--bg);color:var(--text)}
+    .container{max-width:1100px;margin:0 auto;padding:24px}
+    h1{margin:0 0 16px;font-size:28px}
+    .row{display:grid;gap:12px}
+    .row.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .row.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .row.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+    .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    input[type=text], select{border:1px solid var(--border);background:#fff;border-radius:12px;padding:8px 10px}
+    button{border:1px solid var(--border);background:#fff;border-radius:12px;padding:8px 12px;cursor:pointer}
+    button.primary{background:#111827;color:#fff}
+    button.danger{background:#fee2e2;color:#b91c1c;border-color:#fecaca}
+    .stats{display:grid;gap:10px;grid-template-columns:repeat(4,minmax(0,1fr))}
+    .stat{background:#fff;border:1px solid var(--border);border-radius:16px;padding:12px}
+    .stat .label{font-size:12px;color:var(--muted)}
+    .stat .value{font-size:22px;font-weight:700}
+    table{width:100%;border-collapse:collapse}
+    th,td{padding:8px;border-bottom:1px solid var(--border);text-align:left}
+    thead th{background:#f3f4f6}
+    td input[type=text]{width:100%}
+    .nowrap{white-space:nowrap}
+    @media (max-width: 900px){ .stats{grid-template-columns:repeat(2,minmax(0,1fr))} }
+    @media (max-width: 600px){ .row.cols-3,.row.cols-4,.row.cols-2{grid-template-columns:1fr} }
+    footer{color:var(--muted);font-size:12px;margin-top:16px}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Participant Tracker (HTML)</h1>
+
+    <section class="card" style="margin-bottom:12px">
+      <div class="controls">
+        <input id="operatorName" type="text" placeholder="Nama petugas (opsyenal)" />
+        <input id="search" type="text" placeholder="Cari nama / ID / telefon / nota" />
+        <select id="filter">
+          <option value="all">Semua</option>
+          <option value="attended">Hadir</option>
+          <option value="paid">Sudah Terima Elaun</option>
+          <option value="unpaid">Belum Terima Elaun</option>
+        </select>
+        <button id="exportJson">Export JSON</button>
+        <button id="exportCsv">Export CSV</button>
+        <label style="display:inline-flex;align-items:center;gap:6px">
+          <input id="importFile" type="file" accept=".json,.csv,text/csv,application/json" style="display:none" />
+          <button id="importBtn">Import JSON/CSV</button>
+        </label>
+        <button id="clearAll" class="danger">Padam Semua</button>
+      </div>
+    </section>
+
+    <section class="stats" style="margin-bottom:12px">
+      <div class="stat"><div class="label">Jumlah Semua</div><div id="statTotal" class="value">0</div></div>
+      <div class="stat"><div class="label">Hadir</div><div id="statAttended" class="value">0</div></div>
+      <div class="stat"><div class="label">Sudah Terima</div><div id="statPaid" class="value">0</div></div>
+      <div class="stat"><div class="label">Belum Terima</div><div id="statUnpaid" class="value">0</div></div>
+    </section>
+
+    <section class="card" style="margin-bottom:12px">
+      <h3 style="margin:0 0 8px">Tambah Peserta</h3>
+      <div class="row cols-4">
+        <input id="newName" type="text" placeholder="Nama penuh" />
+        <input id="newIdentifier" type="text" placeholder="ID/No. rujukan" />
+        <input id="newPhone" type="text" placeholder="No. telefon" />
+        <button id="addBtn" class="primary">Tambah</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3 style="margin:0 0 8px">Senarai Peserta</h3>
+      <div style="overflow:auto">
+        <table id="table">
+          <thead>
+            <tr>
+              <th>Nama</th>
+              <th>ID</th>
+              <th>Telefon</th>
+              <th>Hadir</th>
+              <th>Elaun</th>
+              <th>Tarikh</th>
+              <th>Ditanda Oleh</th>
+              <th>Nota</th>
+              <th>Tindakan</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      Disimpan dalam pelayar (localStorage). Untuk guna pada banyak peranti, eksport/import CSV atau JSON secara berkala.
+    </footer>
+  </div>
+
+<script>
+(function(){
+  const STORAGE_KEY = 'participant-tracker:html:v1';
+
+  /** @typedef {{id:string,name:string,identifier?:string,phone?:string,attended:boolean,receivedStipend:boolean,stipendDate?:string|null,markedBy?:string|null,notes?:string}} Row */
+
+  /** @returns {Row[]} */
+  function load(){
+    try{ const raw = localStorage.getItem(STORAGE_KEY); return raw? JSON.parse(raw):[] }catch{ return [] }
+  }
+  /** @param {Row[]} rows */
+  function save(rows){ localStorage.setItem(STORAGE_KEY, JSON.stringify(rows)); }
+
+  function uid(){ return crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) }
+
+  function csvEscape(s){ if(s==null) return ''; s=String(s); return /[",\n]/.test(s) ? '"'+s.replaceAll('"','""')+'"' : s }
+  /** @param {Row[]} rows */
+  function toCSV(rows){
+    const headers=['id','name','identifier','phone','attended','receivedStipend','stipendDate','markedBy','notes'];
+    const out=[headers.join(',')];
+    for(const r of rows){
+      out.push([
+        r.id, r.name, r.identifier||'', r.phone||'', r.attended?1:0, r.receivedStipend?1:0, r.stipendDate||'', r.markedBy||'', r.notes||''
+      ].map(v=>csvEscape(String(v))).join(','));
+    }
+    return out.join('\n');
+  }
+
+  /** @param {string} csv */
+  function fromCSV(csv){
+    const lines=csv.split(/\r?\n/).filter(Boolean); if(!lines.length) return [];
+    const cols=lines.shift().split(','); const idx=k=>cols.indexOf(k);
+    /** @type {Row[]} */ const out=[];
+    for(const line of lines){
+      const parts=[]; let cur=''; let inQ=false; for(let i=0;i<line.length;i++){
+        const ch=line[i];
+        if(inQ){ if(ch==='"'){ if(line[i+1]==='"'){cur+='"'; i++;} else { inQ=false; } } else { cur+=ch; } }
+        else { if(ch==='"') inQ=true; else if(ch===','){ parts.push(cur); cur=''; } else cur+=ch; }
+      }
+      parts.push(cur);
+      const get=k=> parts[idx(k)]??'';
+      const row={
+        id:get('id')||uid(),
+        name:get('name'),
+        identifier:get('identifier')||undefined,
+        phone:get('phone')||undefined,
+        attended:get('attended')==='1' || get('attended').toLowerCase()==='true',
+        receivedStipend:get('receivedStipend')==='1' || get('receivedStipend').toLowerCase()==='true',
+        stipendDate:get('stipendDate')||null,
+        markedBy:get('markedBy')||null,
+        notes:get('notes')||undefined,
+      };
+      if(row.name && row.name.trim()) out.push(row);
+    }
+    return out;
+  }
+
+  function download(filename, text){
+    const a=document.createElement('a');
+    a.href='data:text/plain;charset=utf-8,'+encodeURIComponent(text);
+    a.download=filename; a.style.display='none'; document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  // State
+  let rows = load();
+  let search = '';
+  let filter = 'all';
+  let operator = '';
+
+  // Elements
+  const el = {
+    operatorName: document.getElementById('operatorName'),
+    search: document.getElementById('search'),
+    filter: document.getElementById('filter'),
+    exportJson: document.getElementById('exportJson'),
+    exportCsv: document.getElementById('exportCsv'),
+    importBtn: document.getElementById('importBtn'),
+    importFile: document.getElementById('importFile'),
+    clearAll: document.getElementById('clearAll'),
+    newName: document.getElementById('newName'),
+    newIdentifier: document.getElementById('newIdentifier'),
+    newPhone: document.getElementById('newPhone'),
+    addBtn: document.getElementById('addBtn'),
+    tbody: document.getElementById('tbody'),
+    statTotal: document.getElementById('statTotal'),
+    statAttended: document.getElementById('statAttended'),
+    statPaid: document.getElementById('statPaid'),
+    statUnpaid: document.getElementById('statUnpaid'),
+  };
+
+  function render(){
+    // stats + filter
+    const paid = rows.filter(r=>r.receivedStipend).length;
+    const attended = rows.filter(r=>r.attended).length;
+    const total = rows.length;
+    const unpaid = total - paid;
+    el.statTotal.textContent = total;
+    el.statAttended.textContent = attended;
+    el.statPaid.textContent = paid;
+    el.statUnpaid.textContent = unpaid;
+
+    // list
+    const q = search.trim().toLowerCase();
+    const filtered = rows.filter(r=>{
+      const match = !q ||
+        r.name.toLowerCase().includes(q) ||
+        (r.identifier||'').toLowerCase().includes(q) ||
+        (r.phone||'').toLowerCase().includes(q) ||
+        (r.notes||'').toLowerCase().includes(q);
+      const pass = filter==='all' ? true :
+        filter==='attended' ? r.attended :
+        filter==='paid' ? r.receivedStipend :
+        filter==='unpaid' ? !r.receivedStipend : true;
+      return match && pass;
+    });
+
+    el.tbody.innerHTML = '';
+    for(const r of filtered){
+      const tr=document.createElement('tr');
+      tr.innerHTML = `
+        <td><input type="text" value="${escapeHtml(r.name)}" data-k="name"/></td>
+        <td><input type="text" value="${escapeHtml(r.identifier||'')}" data-k="identifier"/></td>
+        <td><input type="text" value="${escapeHtml(r.phone||'')}" data-k="phone"/></td>
+        <td class="nowrap"><input type="checkbox" data-k="attended" ${r.attended?'checked':''}></td>
+        <td class="nowrap"><input type="checkbox" data-k="receivedStipend" ${r.receivedStipend?'checked':''}></td>
+        <td class="nowrap">${r.stipendDate? new Date(r.stipendDate).toLocaleString():''}</td>
+        <td><input type="text" value="${escapeHtml(r.markedBy||'')}" data-k="markedBy"/></td>
+        <td><input type="text" value="${escapeHtml(r.notes||'')}" data-k="notes"/></td>
+        <td class="nowrap">
+          <button data-action="markPaid">Tanda Terima</button>
+          <button data-action="unmarkPaid">Nyah Tanda</button>
+          <button data-action="delete" class="danger">Padam</button>
+        </td>`;
+
+      // attach events
+      tr.querySelectorAll('input[type=text]').forEach(inp=>{
+        inp.addEventListener('input', (e)=>{
+          const k=e.target.getAttribute('data-k');
+          r[k]=e.target.value;
+          save(rows); // persist live
+        });
+      });
+      tr.querySelectorAll('input[type=checkbox]').forEach(chk=>{
+        chk.addEventListener('change', (e)=>{
+          const k=e.target.getAttribute('data-k');
+          r[k]=e.target.checked;
+          if(k==='receivedStipend'){
+            if(e.target.checked){ r.stipendDate = new Date().toISOString(); r.markedBy = operator || r.markedBy || ''; }
+            else { r.stipendDate = null; }
+          }
+          save(rows); render();
+        });
+      });
+      tr.querySelector('[data-action="markPaid"]').addEventListener('click', ()=>{ r.receivedStipend=true; r.stipendDate=new Date().toISOString(); r.markedBy = operator || r.markedBy || ''; save(rows); render(); });
+      tr.querySelector('[data-action="unmarkPaid"]').addEventListener('click', ()=>{ r.receivedStipend=false; r.stipendDate=null; save(rows); render(); });
+      tr.querySelector('[data-action="delete"]').addEventListener('click', ()=>{ rows = rows.filter(x=>x.id!==r.id); save(rows); render(); });
+
+      el.tbody.appendChild(tr);
+    }
+  }
+
+  function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])) }
+
+  // wire controls
+  el.operatorName.addEventListener('input', e=>{ operator=e.target.value })
+  el.search.addEventListener('input', e=>{ search=e.target.value; render(); })
+  el.filter.addEventListener('change', e=>{ filter=e.target.value; render(); })
+
+  el.addBtn.addEventListener('click', ()=>{
+    const name=el.newName.value.trim(); if(!name) return;
+    const row={ id:uid(), name, identifier:el.newIdentifier.value.trim()||undefined, phone:el.newPhone.value.trim()||undefined, attended:false, receivedStipend:false, stipendDate:null, markedBy:null, notes:'' };
+    rows=[row, ...rows];
+    el.newName.value=''; el.newIdentifier.value=''; el.newPhone.value='';
+    save(rows); render();
+  })
+
+  el.exportJson.addEventListener('click', ()=> download('participants.json', JSON.stringify(rows,null,2)) )
+  el.exportCsv.addEventListener('click', ()=> download('participants.csv', toCSV(rows)) )
+
+  el.importBtn.addEventListener('click', ()=> el.importFile.click())
+  el.importFile.addEventListener('change', ()=>{
+    const file=el.importFile.files && el.importFile.files[0]; if(!file) return;
+    const reader=new FileReader();
+    reader.onload=()=>{
+      const text=String(reader.result||'');
+      try{
+        let imported=[];
+        if(file.name.toLowerCase().endsWith('.csv')) imported=fromCSV(text);
+        else { const parsed=JSON.parse(text); if(Array.isArray(parsed)) imported=parsed; }
+        if(!imported.length) throw new Error('Tiada rekod sah ditemui.');
+        const map=new Map(rows.map(r=>[r.id,r]));
+        for(const r of imported) map.set(r.id,r);
+        rows=Array.from(map.values());
+        save(rows); render();
+      }catch(err){ alert('Gagal import: '+(err && err.message || err)); }
+    };
+    reader.readAsText(file);
+    el.importFile.value='';
+  })
+
+  el.clearAll.addEventListener('click', ()=>{ if(confirm('Padam semua rekod dalam pelayar ini?')){ rows=[]; save(rows); render(); } })
+
+  // initial render
+  render();
+})();
+</script>
+</body>
+</html>
